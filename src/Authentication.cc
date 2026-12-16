@@ -41,21 +41,27 @@ struct TokenSupplierProxyData : std::enable_shared_from_this<TokenSupplierProxyD
 
 void TokenSupplierProxy(Napi::Env env, Napi::Function jsCallback, TokenSupplierProxyData *data) {
   auto request = data->shared_from_this();
-  Napi::Value ret = jsCallback.Call({});
-  if (ret.IsPromise()) {
-    Napi::Promise promise = ret.As<Napi::Promise>();
-    Napi::Value thenValue = promise.Get("then");
-    if (thenValue.IsFunction()) {
-      Napi::Function then = thenValue.As<Napi::Function>();
-      Napi::Function callback = Napi::Function::New(env, [request](const Napi::CallbackInfo &info) {
-        Napi::Value value = info[0];
-        request->Complete(value.IsString() ? value.ToString().Utf8Value() : std::string());
-      });
-      then.Call(promise, {callback});
-      return;
+  try {
+    Napi::Value ret = jsCallback.Call({});
+    if (ret.IsPromise()) {
+      Napi::Promise promise = ret.As<Napi::Promise>();
+      Napi::Value thenValue = promise.Get("then");
+      if (thenValue.IsFunction()) {
+        Napi::Function then = thenValue.As<Napi::Function>();
+        Napi::Function callback = Napi::Function::New(env, [request](const Napi::CallbackInfo &info) {
+          Napi::Value value = info[0];
+          request->Complete(value.IsString() ? value.ToString().Utf8Value() : std::string());
+        });
+        Napi::Function onRejected = Napi::Function::New(
+            env, [request](const Napi::CallbackInfo &) { request->Complete(std::string()); });
+        then.Call(promise, {callback, onRejected});
+        return;
+      }
     }
+    request->Complete(ret.IsString() ? ret.ToString().Utf8Value() : std::string());
+  } catch (const Napi::Error &) {
+    request->Complete(std::string());
   }
-  request->Complete(ret.IsString() ? ret.ToString().Utf8Value() : std::string());
 }
 
 char *TokenSupplier(void *ctx) {
